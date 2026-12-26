@@ -5,16 +5,16 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 RO="$ROOT/rattle_opt"
 BUILD="$RO/build"
 CACHE="${RATTLE_BAZEL_DISK_CACHE:-$HOME/.cache/rattle-bazel-disk-cache}"
-RATTLE_DSP="${RATTLE_DSP:-/home/offlineartisan/rattle}"
+RATTLE_DSP="${RATTLE_DSP:-${RATTLE_DSP:-$HOME/rattle}}"
 EXPECTED_DIGEST="digest=0xe8accbbf8a4ce89b"
 
 mkdir -p "$BUILD"
 
 echo "=== [1/7] Bazel Rattle proofs & shared library ==="
 (cd "$RO" && \
-  bazel test --disk_cache="$CACHE" --nocache_test_results \
+  bazel test --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --disk_cache="$CACHE" --nocache_test_results \
     @rattle_dsp_proofs//dsp_core:dsp_core_test //base/... //opt/... && \
-  bazel build --disk_cache="$CACHE" //:ringbuffer_bridge //:libringbuffer_rattle.so)
+  bazel build --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --disk_cache="$CACHE" //:ringbuffer_bridge //:libringbuffer_rattle.so)
 cp -f "$RO/bazel-bin/libringbuffer_rattle.so" "$BUILD/libringbuffer_rattle.so"
 chmod +w "$BUILD/libringbuffer_rattle.so"
 
