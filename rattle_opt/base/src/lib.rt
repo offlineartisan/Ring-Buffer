@@ -1,0 +1,90 @@
+#![targets("x86_64-linux")]
+#![total]
+
+use dsp_core::fdl_slot_idx;
+
+/// Exact byte-at-a-time ring buffer bulk enqueue (`ring_buffer_queue_arr` reference model).
+/// Preserves overwrite-oldest semantics across all `data.len()`, including `data.len() >= cap`.
+pub fn ring_buffer_queue_arr_base(
+    buf: &mut [u8],
+    log2_cap: u32,
+    head: usize,
+    tail: usize,
+    data: &[u8],
+) -> (usize, usize)
+    requires log2_ok { log2_cap < 63 }
+    requires cap_pow2 { length buf.old ≡ 2 ^ log2_cap }
+    requires head_lt { head < length buf.old }
+    requires tail_lt { tail < length buf.old }
+    ensures len_eq { length buf.new ≡ length buf.old }
+    ensures head_lt_out { result.0 < 2 ^ log2_cap }
+    ensures tail_lt_out { result.1 < 2 ^ log2_cap }
+    ensures buf_eq { buf.new ≡ specs.rb_queue_buf buf.old head data.now (2 ^ log2_cap) }
+    ensures head_eq { result.0 ≡ specs.rb_queue_head head data.now (2 ^ log2_cap) }
+    ensures tail_eq { result.1 ≡ specs.rb_queue_tail head tail data.now (2 ^ log2_cap) }
+{
+    let cap = buf.len();
+    let mask = cap - 1;
+    let mut h = head;
+    let mut t = tail;
+    for &b in data {
+        if fdl_slot_idx(h, t, cap) == mask {
+            t = (t + 1) & mask;
+        }
+        buf[h] = b;
+        h = (h + 1) & mask;
+    }
+    (h, t)
+}
+
+/// Exact byte-at-a-time ring buffer bulk dequeue (`ring_buffer_dequeue_arr` reference model).
+pub fn ring_buffer_dequeue_arr_base(
+    buf: &[u8],
+    log2_cap: u32,
+    head: usize,
+    tail: usize,
+    out: &mut [u8],
+) -> (usize, usize)
+    requires log2_ok { log2_cap < 63 }
+    requires cap_pow2 { length buf.now ≡ 2 ^ log2_cap }
+    requires head_lt { head < length buf.now }
+    requires tail_lt { tail < length buf.now }
+    ensures out_len_eq { length out.new ≡ length out.old }
+    ensures cnt_eq { result.0 ≡ specs.rb_deq_count head tail (length out.old) (2 ^ log2_cap) }
+    ensures tail_eq { result.1 ≡ specs.rb_deq_tail head tail (length out.old) (2 ^ log2_cap) }
+    ensures tail_lt_out { result.1 < 2 ^ log2_cap }
+    ensures out_prefix { take result.0 out.new ≡ specs.rb_read_seq buf.now tail result.0 (2 ^ log2_cap) }
+    ensures out_suffix { drop result.0 out.new ≡ drop result.0 out.old }
+{
+    let cap = buf.len();
+    let mask = cap - 1;
+    let mut t = tail;
+    let mut cnt: usize = 0;
+    let len = out.len();
+    while cnt < len && t != head {
+        out[cnt] = buf[t];
+        t = (t + 1) & mask;
+        cnt += 1;
+    }
+    (cnt, t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ring_buffer_dequeue_arr_base, ring_buffer_queue_arr_base};
+
+    #[test]
+    fn test_base_wrap_and_overwrite() {
+        let mut buf: [u8; 8] = [0; 8];
+        let data: [u8; 10] = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+        let (h, t) = ring_buffer_queue_arr_base(&mut buf, 3, 5, 5, &data);
+        assert_eq!(h, 7);
+        assert_eq!(t, 0);
+        let mut out: [u8; 8] = [0; 8];
+        let (cnt, t2) = ring_buffer_dequeue_arr_base(&buf, 3, h, t, &mut out);
+        assert_eq!(cnt, 7);
+        assert_eq!(t2, 7);
+        assert_eq!(out[0], 13);
+        assert_eq!(out[6], 19);
+    }
+}

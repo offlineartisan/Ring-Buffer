@@ -1,0 +1,228 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists, with_powers
+from Rattle.core.specs.Lemmas.Unsafe.Elements use written_next
+from Rattle.dsp_core.specs.Lemmas.ScheduleAlgebra use bit_and_two_pow_sub_one
+from Rattle.dsp_core.specs.Schedule use fdl_advance, fdl_slot
+from Rattle.ringbuffer_base.crate.needs use
+    ring_buffer_dequeue_arr_base-loop-cnt-preserved-goal,
+    ring_buffer_dequeue_arr_base-returns-clause-cnt_eq-goal,
+    ring_buffer_dequeue_arr_base-returns-clause-tail_eq-goal,
+    ring_buffer_queue_arr_base-loop-b-preserved-goal
+from Rattle.ringbuffer_base.specs use
+    rb_deq_count, rb_deq_tail, rb_is_full, rb_queue_buf, rb_queue_head, rb_queue_tail,
+    rb_read_seq, rb_step_tail
+from RattleGenerated.Prelude use
+    List, [], bit_and, drop, length, min, refl, take, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from native.List use drop-set_of_lt, elements, ext_get_or, get_elem?-eq-get_or, get_or, lengths, set
+from native.Nat use add-mod_right, mod-add-mod, mod-eq-sub-mod, mod-eq_of_lt, mod-lt
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, with_elements, with_lists, with_powers, elements, lengths, append-nil, append_assoc)
+
+-- Helper: `((tail + cnt) % cap + 1) % cap ≡ (tail + (cnt + 1)) % cap`
+pub mod_step_add : (tail cnt cap : ℕ) → ((tail + cnt) % cap + 1) % cap ≡ (tail + (cnt + 1)) % cap
+mod_step_add tail cnt cap =
+    let h1 = mod-add-mod (tail + cnt) cap 1 in
+    let h2 : tail + cnt + 1 ≡ tail + (cnt + 1) = omega in
+    h1 ∙ ap (λ x. x % cap) h2
+
+-- Helper: `rb_read_seq` step at `suc n` appends the byte at `(tail + n) % cap`.
+pub rb_read_seq_snoc :
+    (buf : List ℕ) (tail n cap : ℕ)
+    → 0 < cap
+    → tail < cap
+    → rb_read_seq buf tail (suc n) cap
+      ≡ rb_read_seq buf tail n cap ++ [ get_or buf ((tail + n) % cap) 0 ]
+rb_read_seq_snoc buf tail zero cap _ ht =
+    let h0 : (tail + zero) % cap ≡ tail = ap (λ x. x % cap) omega ∙ mod-eq_of_lt ht in
+    ap (λ idx. [ get_or buf idx 0 ]) (sym h0)
+rb_read_seq_snoc buf tail (suc n) cap hcap _ =
+    let next_t = fdl_advance tail cap in
+    let hnext_lt : next_t < cap = mod-lt (tail + 1) hcap in
+    let ih = rb_read_seq_snoc buf next_t n cap hcap hnext_lt in
+    let hidx : (next_t + n) % cap ≡ (tail + suc n) % cap =
+        mod-add-mod (tail + 1) cap n ∙ ap (λ x. x % cap) omega in
+    ap (λ r. get_or buf tail 0 ∷ r) (ih ∙ ap (λ idx. rb_read_seq buf next_t n cap ++ [ get_or buf idx 0 ]) hidx)
+
+-- Helper: `drop cnt s ≡ drop cnt t` implies `drop (cnt + 1) s ≡ drop (cnt + 1) t` when lengths match.
+pub drop_succ_congr :
+    (s t : List ℕ) (cnt : ℕ)
+    → length s ≡ length t
+    → drop cnt s ≡ drop cnt t
+    → drop (cnt + 1) s ≡ drop (cnt + 1) t
+drop_succ_congr s t cnt hlen hdrop =
+    ext_get_or 0 (drop (cnt + 1) s) (drop (cnt + 1) t)
+        (grind only (lengths, hlen))
+        (λ i hi.
+            let h1 : get_or (drop (cnt + 1) s) i 0 ≡ get_or (drop cnt s) (1 + i) 0 =
+                grind only (elements, lengths, hi) in
+            let h2 : get_or (drop cnt s) (1 + i) 0 ≡ get_or (drop cnt t) (1 + i) 0 =
+                ap (λ xs. get_or xs (1 + i) 0) hdrop in
+            let h3 : get_or (drop cnt t) (1 + i) 0 ≡ get_or (drop (cnt + 1) t) i 0 =
+                grind only (elements, lengths, hlen, hi) in
+            h1 ∙ h2 ∙ h3)
+
+-- Helper: `fdl_slot head tail cap` simplifies to `head - tail` (when `tail ≤ head`)
+-- or `head + cap - tail` (when `head < tail`), and `(tail + cnt) % cap ≡ head` with `cnt ≤ avail`
+-- forces `cnt ≡ avail`.
+pub mod_eq_head_forces_avail :
+    (head tail cnt cap : ℕ)
+    → head < cap
+    → tail < cap
+    → cnt ≤ fdl_slot head tail cap
+    → (tail + cnt) % cap ≡ head
+    → cnt ≡ fdl_slot head tail cap
+mod_eq_head_forces_avail head tail cnt cap hh ht hle heq =
+    let htmod : tail % cap ≡ tail = mod-eq_of_lt ht in
+    let hcases : (tail ≤ head) ⊎ (head < tail) = omega in
+    elim hcases
+      [ inl le ↦
+          let hslot : fdl_slot head tail cap ≡ head - tail =
+              let hs1 : head + cap - tail % cap ≡ (head - tail) + cap = grind only (htmod, le) in
+              ap (λ x. x % cap) hs1 ∙ add-mod_right (head - tail) cap ∙ mod-eq_of_lt (omega only (hh, le)) in
+          let htc_lt : tail + cnt < cap = omega only (hle, hslot, hh, le) in
+          let htc_mod : (tail + cnt) % cap ≡ tail + cnt = mod-eq_of_lt htc_lt in
+          omega only (heq, htc_mod, hslot, le)
+      | inr lt ↦
+          let hslot : fdl_slot head tail cap ≡ head + cap - tail =
+              let hs1 : head + cap - tail % cap ≡ head + cap - tail = grind only (htmod) in
+              ap (λ x. x % cap) hs1 ∙ mod-eq_of_lt (omega only (ht, lt)) in
+          let hwrap : (tail + cnt < cap) ⊎ (cap ≤ tail + cnt) = omega in
+          elim hwrap
+            [ inl nwrap ↦
+                let htc_mod : (tail + cnt) % cap ≡ tail + cnt = mod-eq_of_lt nwrap in
+                absurd (omega only (heq, htc_mod, lt))
+            | inr wrap ↦
+                let htc_sub_lt : tail + cnt - cap < cap = grind only (hle, hslot, hh, ht, wrap) in
+                let htc_mod : (tail + cnt) % cap ≡ tail + cnt - cap =
+                    mod-eq-sub-mod wrap ∙ mod-eq_of_lt htc_sub_lt in
+                grind only (heq, htc_mod, hslot, ht, wrap)
+            ]
+      ]
+
+pub ring_buffer_queue_arr_base-loop-b-preserved {𝓁} : ring_buffer_queue_arr_base-loop-b-preserved-goal {𝓁}
+ring_buffer_queue_arr_base-loop-b-preserved known =
+    let cap : ℕ = 2 ^ known.args.log2_cap in
+    let hcap_pos : 0 < cap = grind only (with_powers) in
+    let hh_and : bit_and (known.loop-b.h + 1) (cap - 1) ≡ (known.loop-b.h + 1) % cap =
+        bit_and_two_pow_sub_one known.args.log2_cap (known.loop-b.h + 1) in
+    let hh_lt : (known.loop-b.h + 1) % cap < cap = mod-lt (known.loop-b.h + 1) hcap_pos in
+    elim known.if-fdl_slot_idx-mask.branch
+      [ inl way ↦
+          let ht_and : bit_and (known.loop-b.t + 1) (cap - 1) ≡ (known.loop-b.t + 1) % cap =
+              bit_and_two_pow_sub_one known.args.log2_cap (known.loop-b.t + 1) in
+          let ht_lt : (known.loop-b.t + 1) % cap < cap = mod-lt (known.loop-b.t + 1) hcap_pos in
+          grind (lengths, hh_and, hh_lt, ht_and, ht_lt, way.if-fdl_slot_idx-mask.is, way.t.is, way.t-is,
+                 known.next.ensures.value, known.in-Some.is, known.fdl_slot_idx.ensures.value,
+                 known.h.is, known.mask.is, known.len-cap.ensures.value, known.requires.cap_pow2,
+                 known.loop-b.invariant)
+      | inr way ↦
+          grind (lengths, hh_and, hh_lt, way.if-fdl_slot_idx-mask.is, way.t-is,
+                 known.next.ensures.value, known.in-Some.is, known.fdl_slot_idx.ensures.value,
+                 known.h.is, known.mask.is, known.len-cap.ensures.value, known.requires.cap_pow2,
+                 known.loop-b.invariant)
+      ]
+
+pub ring_buffer_dequeue_arr_base-loop-cnt-preserved {𝓁} : ring_buffer_dequeue_arr_base-loop-cnt-preserved-goal {𝓁}
+ring_buffer_dequeue_arr_base-loop-cnt-preserved known =
+    let cap : ℕ = 2 ^ known.args.log2_cap in
+    let hcap_pos : 0 < cap = grind only (with_powers) in
+    let hh_lt : known.args.head < cap = grind only (known.requires.head_lt, known.requires.cap_pow2) in
+    let ht0_lt : known.args.tail < cap = grind only (known.requires.tail_lt, known.requires.cap_pow2) in
+    let ht_and : bit_and (known.loop-cnt.t + 1) (cap - 1) ≡ (known.loop-cnt.t + 1) % cap =
+        bit_and_two_pow_sub_one known.args.log2_cap (known.loop-cnt.t + 1) in
+    let ht_lt : (known.loop-cnt.t + 1) % cap < cap = mod-lt (known.loop-cnt.t + 1) hcap_pos in
+    let ht_step : ((known.args.tail + known.loop-cnt.cnt) % cap + 1) % cap
+                  ≡ (known.args.tail + (known.loop-cnt.cnt + 1)) % cap =
+        mod_step_add known.args.tail known.loop-cnt.cnt cap in
+    let hcnt_le_avail : known.loop-cnt.cnt ≤ fdl_slot known.args.head known.args.tail cap =
+        grind only (known.loop-cnt.invariant) in
+    let hcnt_lt_avail : known.loop-cnt.cnt < fdl_slot known.args.head known.args.tail cap =
+        let hsplit : (known.loop-cnt.cnt < fdl_slot known.args.head known.args.tail cap)
+                     ⊎ (known.loop-cnt.cnt ≡ fdl_slot known.args.head known.args.tail cap) =
+            omega only (hcnt_le_avail) in
+        elim hsplit
+          [ inl lt ↦ lt
+          | inr eq_avail ↦
+              let ht_eq_h : known.loop-cnt.t ≡ known.args.head =
+                  let ht_cur : known.loop-cnt.t ≡ (known.args.tail + fdl_slot known.args.head known.args.tail cap) % cap =
+                      grind only (known.loop-cnt.invariant, eq_avail) in
+                  let htmod : known.args.tail % cap ≡ known.args.tail = mod-eq_of_lt ht0_lt in
+                  let hcases : (known.args.tail ≤ known.args.head) ⊎ (known.args.head < known.args.tail) = omega in
+                  elim hcases
+                    [ inl le ↦
+                        let hslot : fdl_slot known.args.head known.args.tail cap ≡ known.args.head - known.args.tail =
+                            ap (λ x. x % cap) (grind only (htmod, le)) ∙ add-mod_right (known.args.head - known.args.tail) cap ∙ mod-eq_of_lt (omega only (hh_lt, le)) in
+                        ht_cur ∙ ap (λ s. (known.args.tail + s) % cap) hslot ∙ ap (λ x. x % cap) (omega only (le)) ∙ mod-eq_of_lt hh_lt
+                    | inr lt ↦
+                        let hslot : fdl_slot known.args.head known.args.tail cap ≡ known.args.head + cap - known.args.tail =
+                            ap (λ x. x % cap) (grind only (htmod)) ∙ mod-eq_of_lt (omega only (ht0_lt, lt)) in
+                        ht_cur ∙ ap (λ s. (known.args.tail + s) % cap) hslot ∙ ap (λ x. x % cap) (omega only (lt, ht0_lt)) ∙ add-mod_right known.args.head cap ∙ mod-eq_of_lt hh_lt
+                    ] in
+              absurd (known.if-t-head.is ht_eq_h)
+          ] in
+    let hcnt_le_new : known.cnt.result ≤ rb_deq_count known.args.head known.args.tail (length known.args.out.old) cap =
+        grind only (known.cnt.is, known.if-cnt-len.is, known.len-len.ensures.value, hcnt_lt_avail) in
+    let hval : known.element-buf.value ≡ get_or known.args.buf.now known.loop-cnt.t 0 =
+        grind only (get_elem?-eq-get_or, known.element-buf.is, known.requires.cap_pow2, known.loop-cnt.invariant) in
+    let htake_set : take (known.loop-cnt.cnt + 1) (set known.loop-cnt.out known.loop-cnt.cnt known.element-buf.value)
+                    ≡ take known.loop-cnt.cnt known.loop-cnt.out ++ [ known.element-buf.value ] =
+        written_next known.loop-cnt.out known.loop-cnt.cnt known.element-buf.value
+            (grind only (known.if-cnt-len.is, known.len-len.ensures.value, known.loop-cnt.out-keeps_length)) in
+    let hseq_snoc : rb_read_seq known.args.buf.now known.args.tail (suc known.loop-cnt.cnt) cap
+                    ≡ rb_read_seq known.args.buf.now known.args.tail known.loop-cnt.cnt cap
+                      ++ [ get_or known.args.buf.now ((known.args.tail + known.loop-cnt.cnt) % cap) 0 ] =
+        rb_read_seq_snoc known.args.buf.now known.args.tail known.loop-cnt.cnt cap hcap_pos ht0_lt in
+    let hnext_suc : known.loop-cnt.cnt + 1 ≡ suc known.loop-cnt.cnt = omega in
+    let htake_ok : take known.cnt.result (set known.loop-cnt.out known.loop-cnt.cnt known.element-buf.value)
+                   ≡ rb_read_seq known.args.buf.now known.args.tail known.cnt.result cap =
+        let p1 = ap (λ n. take n (set known.loop-cnt.out known.loop-cnt.cnt known.element-buf.value)) known.cnt.is ∙ htake_set in
+        let p2 : take known.loop-cnt.cnt known.loop-cnt.out ++ [ known.element-buf.value ]
+                 ≡ rb_read_seq known.args.buf.now known.args.tail (suc known.loop-cnt.cnt) cap =
+            grind only (known.loop-cnt.invariant, hval, hseq_snoc) in
+        let p3 = ap (λ n. rb_read_seq known.args.buf.now known.args.tail n cap) (sym (known.cnt.is ∙ hnext_suc)) in
+        p1 ∙ p2 ∙ p3 in
+    let hdrop_ok : drop known.cnt.result (set known.loop-cnt.out known.loop-cnt.cnt known.element-buf.value)
+                   ≡ drop known.cnt.result known.args.out.old =
+        let hd1 : drop (known.loop-cnt.cnt + 1) (set known.loop-cnt.out known.loop-cnt.cnt known.element-buf.value)
+                  ≡ drop (known.loop-cnt.cnt + 1) known.loop-cnt.out =
+            drop-set_of_lt (known.loop-cnt.cnt + 1) known.loop-cnt.out known.loop-cnt.cnt known.element-buf.value omega in
+        let hd2 : drop (known.loop-cnt.cnt + 1) known.loop-cnt.out ≡ drop (known.loop-cnt.cnt + 1) known.args.out.old =
+            drop_succ_congr known.loop-cnt.out known.args.out.old known.loop-cnt.cnt
+                known.loop-cnt.out-keeps_length (grind only (known.loop-cnt.invariant)) in
+        ap (λ n. drop n (set known.loop-cnt.out known.loop-cnt.cnt known.element-buf.value)) known.cnt.is
+            ∙ hd1 ∙ hd2 ∙ ap (λ n. drop n known.args.out.old) (sym known.cnt.is) in
+    ( hcnt_le_new
+    , grind only (lengths, known.loop-cnt.out-keeps_length)
+    , grind only (known.t.is, known.mask.is, known.len-cap.ensures.value, known.requires.cap_pow2, ht_and, ht_step, known.loop-cnt.invariant, known.cnt.is)
+    , grind only (known.t.is, known.mask.is, known.len-cap.ensures.value, known.requires.cap_pow2, ht_and, ht_lt)
+    , htake_ok
+    , hdrop_ok
+    )
+
+pub ring_buffer_dequeue_arr_base-returns-clause-cnt_eq {𝓁} : ring_buffer_dequeue_arr_base-returns-clause-cnt_eq-goal {𝓁}
+ring_buffer_dequeue_arr_base-returns-clause-cnt_eq known =
+    let cap : ℕ = 2 ^ known.args.log2_cap in
+    let hh_lt : known.args.head < cap = grind only (known.requires.head_lt, known.requires.cap_pow2) in
+    let ht0_lt : known.args.tail < cap = grind only (known.requires.tail_lt, known.requires.cap_pow2) in
+    elim known.not-then-cnt-len.branch
+      [ inl way ↦
+          grind only (way.if-cnt-len.is, known.len-len.ensures.value, known.loop-cnt.invariant)
+      | inr way ↦
+          let heq_avail : known.loop-cnt.cnt ≡ fdl_slot known.args.head known.args.tail cap =
+              mod_eq_head_forces_avail known.args.head known.args.tail known.loop-cnt.cnt cap
+                  hh_lt ht0_lt
+                  (grind only (known.loop-cnt.invariant))
+                  (grind only (known.loop-cnt.invariant, way.if-t-head.is)) in
+          grind only (heq_avail, way.if-cnt-len.is, known.len-len.ensures.value)
+      ]
+
+pub ring_buffer_dequeue_arr_base-returns-clause-tail_eq {𝓁} : ring_buffer_dequeue_arr_base-returns-clause-tail_eq-goal {𝓁}
+ring_buffer_dequeue_arr_base-returns-clause-tail_eq known =
+    let hcnt = ring_buffer_dequeue_arr_base-returns-clause-cnt_eq known in
+    grind only (known.loop-cnt.invariant, hcnt)

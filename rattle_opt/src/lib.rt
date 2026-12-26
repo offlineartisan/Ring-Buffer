@@ -1,0 +1,78 @@
+#![targets("x86_64-linux")]
+
+use ringbuffer_base::{ring_buffer_dequeue_arr_base, ring_buffer_queue_arr_base};
+use ringbuffer_opt::{ring_buffer_dequeue_arr_opt, ring_buffer_queue_arr_opt};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ringbuffer_rattle_queue_arr_base(
+    buf: &mut [u8],
+    log2_cap: u32,
+    head: &mut usize,
+    tail: &mut usize,
+    data: &[u8],
+) {
+    if log2_cap < 63 {
+        let cap: usize = 1usize << log2_cap;
+        if buf.len() == cap && *head < cap && *tail < cap {
+            let (nh, nt) = ring_buffer_queue_arr_base(buf, log2_cap, *head, *tail, data);
+            *head = nh;
+            *tail = nt;
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ringbuffer_rattle_queue_arr_opt(
+    buf: &mut [u8],
+    log2_cap: u32,
+    head: &mut usize,
+    tail: &mut usize,
+    data: &[u8],
+) {
+    if log2_cap < 63 {
+        let cap: usize = 1usize << log2_cap;
+        if buf.len() == cap && *head < cap && *tail < cap {
+            let (nh, nt) = ring_buffer_queue_arr_opt(buf, log2_cap, *head, *tail, data);
+            *head = nh;
+            *tail = nt;
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ringbuffer_rattle_dequeue_arr_base(
+    buf: &[u8],
+    log2_cap: u32,
+    head: usize,
+    tail: &mut usize,
+    out: &mut [u8],
+) -> usize {
+    if log2_cap < 63 {
+        let cap: usize = 1usize << log2_cap;
+        if buf.len() == cap && head < cap && *tail < cap {
+            let (cnt, nt) = ring_buffer_dequeue_arr_base(buf, log2_cap, head, *tail, out);
+            *tail = nt;
+            return cnt;
+        }
+    }
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn ringbuffer_rattle_dequeue_arr_opt(
+    buf: &[u8],
+    log2_cap: u32,
+    head: usize,
+    tail: &mut usize,
+    out: &mut [u8],
+) -> usize {
+    if log2_cap < 63 {
+        let cap: usize = 1usize << log2_cap;
+        if buf.len() == cap && head < cap && *tail < cap {
+            let (cnt, nt) = ring_buffer_dequeue_arr_opt(buf, log2_cap, head, *tail, out);
+            *tail = nt;
+            return cnt;
+        }
+    }
+    0
+}

@@ -1,0 +1,145 @@
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { from Rattle.ringbuffer_base.specs use rb_deq_count, rb_deq_tail, rb_queue_buf, rb_queue_head, rb_queue_tail, rb_read_seq };
+
+/// 2-segment bulk `copy_from_slice` ring buffer enqueue.
+/// Proved byte-for-byte identical to `ringbuffer_base::ring_buffer_queue_arr_base`
+/// across all `data.len()`, including overwrite-oldest (`data.len() > free_slots`)
+/// and full wraparound (`data.len() >= cap`).
+#[inline(never)]
+pub fn ring_buffer_queue_arr_opt(
+    buf: &mut [u8],
+    log2_cap: u32,
+    head: usize,
+    tail: usize,
+    data: &[u8],
+) -> (usize, usize)
+    requires log2_ok { log2_cap < 63 }
+    requires cap_pow2 { length buf.old ≡ 2 ^ log2_cap }
+    requires head_lt { head < length buf.old }
+    requires tail_lt { tail < length buf.old }
+    ensures len_eq { length buf.new ≡ length buf.old }
+    ensures head_lt_out { result.0 < 2 ^ log2_cap }
+    ensures tail_lt_out { result.1 < 2 ^ log2_cap }
+    ensures buf_eq { buf.new ≡ rb_queue_buf buf.old head data.now (2 ^ log2_cap) }
+    ensures head_eq { result.0 ≡ rb_queue_head head data.now (2 ^ log2_cap) }
+    ensures tail_eq { result.1 ≡ rb_queue_tail head tail data.now (2 ^ log2_cap) }
+{
+    let size = data.len();
+    if size == 0 {
+        return (head, tail);
+    }
+
+    let cap = buf.len();
+    let mask = cap - 1;
+    let num_items = (head + cap - tail) & mask;
+    let free_slots = mask - num_items;
+    let new_head = (head + (size & mask)) & mask;
+
+    let new_tail = if size > free_slots {
+        (new_head + 1) & mask
+    } else {
+        tail
+    };
+
+    let (src, write_idx) = if size > cap {
+        let (_, tail_src) = data.split_at(size - cap);
+        (tail_src, new_head)
+    } else {
+        (data, head)
+    };
+
+    let copy_size = src.len();
+    let tail_space = cap - write_idx;
+    let first = if copy_size < tail_space { copy_size } else { tail_space };
+    let (src_first, src_second) = src.split_at(first);
+    let (buf_lo, buf_hi) = buf.split_at_mut(write_idx);
+    let (dst_first, _) = buf_hi.split_at_mut(first);
+    dst_first.copy_from_slice(src_first);
+
+    let second = copy_size - first;
+    if second > 0 {
+        let (dst_second, _) = buf_lo.split_at_mut(second);
+        dst_second.copy_from_slice(src_second);
+    }
+
+    (new_head, new_tail)
+}
+
+/// 2-segment bulk `copy_from_slice` ring buffer dequeue.
+/// Proved byte-for-byte identical to `ringbuffer_base::ring_buffer_dequeue_arr_base`.
+#[inline(never)]
+pub fn ring_buffer_dequeue_arr_opt(
+    buf: &[u8],
+    log2_cap: u32,
+    head: usize,
+    tail: usize,
+    out: &mut [u8],
+) -> (usize, usize)
+    requires log2_ok { log2_cap < 63 }
+    requires cap_pow2 { length buf.now ≡ 2 ^ log2_cap }
+    requires head_lt { head < length buf.now }
+    requires tail_lt { tail < length buf.now }
+    ensures out_len_eq { length out.new ≡ length out.old }
+    ensures cnt_eq { result.0 ≡ rb_deq_count head tail (length out.old) (2 ^ log2_cap) }
+    ensures tail_eq { result.1 ≡ rb_deq_tail head tail (length out.old) (2 ^ log2_cap) }
+    ensures tail_lt_out { result.1 < 2 ^ log2_cap }
+    ensures out_prefix { take result.0 out.new ≡ rb_read_seq buf.now tail result.0 (2 ^ log2_cap) }
+    ensures out_suffix { drop result.0 out.new ≡ drop result.0 out.old }
+{
+    let cap = buf.len();
+    let mask = cap - 1;
+    let avail = (head + cap - tail) & mask;
+    let len = out.len();
+    let count = if len < avail { len } else { avail };
+    if count == 0 {
+        return (0, tail);
+    }
+
+    let tail_space = cap - tail;
+    let first = if count < tail_space { count } else { tail_space };
+    let (buf_lo, buf_hi) = buf.split_at(tail);
+    let (src_first, _) = buf_hi.split_at(first);
+    let (out_used, _) = out.split_at_mut(count);
+    let (dst_first, dst_second) = out_used.split_at_mut(first);
+    dst_first.copy_from_slice(src_first);
+
+    let second = count - first;
+    if second > 0 {
+        let (src_second, _) = buf_lo.split_at(second);
+        dst_second.copy_from_slice(src_second);
+    }
+
+    let new_tail = (tail + count) & mask;
+    (count, new_tail)
+}
+
+#[cfg(test)]
+mod tests {
+    use ringbuffer_base::{ring_buffer_dequeue_arr_base, ring_buffer_queue_arr_base};
+    use super::{ring_buffer_dequeue_arr_opt, ring_buffer_queue_arr_opt};
+
+    #[test]
+    fn test_opt_matches_base_all_regimes() {
+        let mut b1: [u8; 8] = [0xAA; 8];
+        let mut b2: [u8; 8] = [0xAA; 8];
+        let data: [u8; 13] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+        let (h1, t1) = ring_buffer_queue_arr_base(&mut b1, 3, 5, 2, &data);
+        let (h2, t2) = ring_buffer_queue_arr_opt(&mut b2, 3, 5, 2, &data);
+        assert_eq!(h1, h2);
+        assert_eq!(t1, t2);
+        assert_eq!(b1[0], b2[0]);
+        assert_eq!(b1[3], b2[3]);
+        assert_eq!(b1[7], b2[7]);
+        let mut o1: [u8; 10] = [0x55; 10];
+        let mut o2: [u8; 10] = [0x55; 10];
+        let (c1, nt1) = ring_buffer_dequeue_arr_base(&b1, 3, h1, t1, &mut o1);
+        let (c2, nt2) = ring_buffer_dequeue_arr_opt(&b2, 3, h2, t2, &mut o2);
+        assert_eq!(c1, c2);
+        assert_eq!(nt1, nt2);
+        assert_eq!(o1[0], o2[0]);
+        assert_eq!(o1[6], o2[6]);
+        assert_eq!(o1[9], o2[9]);
+    }
+}

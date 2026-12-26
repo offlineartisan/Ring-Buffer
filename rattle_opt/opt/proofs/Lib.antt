@@ -1,0 +1,326 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod RingLemmas
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists, with_powers
+from Rattle.dsp_core.specs.Lemmas.ScheduleAlgebra use bit_and_two_pow_sub_one, fdl_slot_lt
+from Rattle.dsp_core.specs.Schedule use fdl_slot
+from Rattle.ringbuffer_base.specs use
+    rb_deq_count, rb_deq_tail, rb_queue_buf, rb_queue_head, rb_queue_tail, rb_read_seq
+from Rattle.ringbuffer_opt.crate.needs use
+    ring_buffer_dequeue_arr_opt-returns-clause-cnt_eq-goal,
+    ring_buffer_dequeue_arr_opt-returns-clause-out_prefix-goal,
+    ring_buffer_dequeue_arr_opt-returns-clause-out_suffix-goal,
+    ring_buffer_dequeue_arr_opt-returns-clause-tail_eq-goal,
+    ring_buffer_dequeue_arr_opt-returns-then-count-eq0-clause-cnt_eq-goal,
+    ring_buffer_dequeue_arr_opt-returns-then-count-eq0-clause-tail_eq-goal,
+    ring_buffer_queue_arr_opt-returns-clause-buf_eq-goal,
+    ring_buffer_queue_arr_opt-returns-clause-head_eq-goal,
+    ring_buffer_queue_arr_opt-returns-clause-tail_eq-goal
+from Rattle.ringbuffer_opt.crate.proofs.RingLemmas use
+    fdl_slot_bit_and, rb_queue_buf_append, rb_queue_buf_get_le, rb_queue_buf_len,
+    rb_queue_head_closed, rb_queue_tail_closed, two_seg_read_eq_read_seq,
+    two_seg_write_eq_queue_buf
+from RattleGenerated.Prelude use
+    List, [], bit_and, cond, drop, length, ltb, min, refl, take, ℕ, ◌%◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌,
+    ◌≡◌, ◌≤◌
+from native.List use elements, ext_get_or, get_or, lengths, take-append-drop
+from native.Nat use add-mod-mod, mod-add-mod, mod-eq-sub-mod, mod-eq_of_lt, mod-lt
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌
+
+pub ruleset default_tactic = (auto, with_elements, with_lists, with_powers, elements, lengths, append-nil, append_assoc)
+
+-- Goal 1: `ring_buffer_queue_arr_opt` final `head_index` equals `rb_queue_head`.
+pub ring_buffer_queue_arr_opt-returns-clause-head_eq {𝓁} : ring_buffer_queue_arr_opt-returns-clause-head_eq-goal {𝓁}
+ring_buffer_queue_arr_opt-returns-clause-head_eq known =
+    let cap : ℕ = 2 ^ known.args.log2_cap in
+    let hcap : 0 < cap = grind only (with_powers) in
+    let hh : known.args.head < cap = grind only (known.requires.head_lt, known.requires.cap_pow2) in
+    let hsize_and : bit_and known.len-size.result (cap - 1) ≡ known.len-size.result % cap =
+        bit_and_two_pow_sub_one known.args.log2_cap known.len-size.result in
+    let hnh_and : bit_and (known.args.head + bit_and known.len-size.result (cap - 1)) (cap - 1)
+                  ≡ (known.args.head + bit_and known.len-size.result (cap - 1)) % cap =
+        bit_and_two_pow_sub_one known.args.log2_cap (known.args.head + bit_and known.len-size.result (cap - 1)) in
+    let hmod : (known.args.head + known.len-size.result % cap) % cap ≡ (known.args.head + known.len-size.result) % cap =
+        add-mod-mod known.args.head known.len-size.result cap in
+    let hclosed = rb_queue_head_closed known.args.head known.args.data.now cap hcap hh in
+    grind only (known.new_head.is, known.mask.is, known.len-cap.ensures.value, known.len-size.ensures.value,
+                known.requires.cap_pow2, hsize_and, hnh_and, hmod, hclosed)
+
+-- Goal 2: `ring_buffer_queue_arr_opt` final `tail_index` equals `rb_queue_tail`.
+pub ring_buffer_queue_arr_opt-returns-clause-tail_eq {𝓁} : ring_buffer_queue_arr_opt-returns-clause-tail_eq-goal {𝓁}
+ring_buffer_queue_arr_opt-returns-clause-tail_eq known =
+    let cap : ℕ = 2 ^ known.args.log2_cap in
+    let hcap : 0 < cap = grind only (with_powers) in
+    let hh : known.args.head < cap = grind only (known.requires.head_lt, known.requires.cap_pow2) in
+    let ht : known.args.tail < cap = grind only (known.requires.tail_lt, known.requires.cap_pow2) in
+    let hnum : known.num_items.result ≡ fdl_slot known.args.head known.args.tail cap =
+        grind only (known.num_items.is, known.mask.is, known.len-cap.ensures.value,
+                    known.requires.cap_pow2, fdl_slot_bit_and known.args.log2_cap known.args.head known.args.tail ht) in
+    let hnh : known.new_head.result ≡ (known.args.head + length known.args.data.now) % cap =
+        ring_buffer_queue_arr_opt-returns-clause-head_eq known
+            ∙ rb_queue_head_closed known.args.head known.args.data.now cap hcap hh in
+    let hclosed = rb_queue_tail_closed known.args.head known.args.tail known.args.data.now cap hcap hh ht in
+    elim known.if-size-free_slots.branch
+      [ inl way ↦
+          let hnt_and : bit_and (known.new_head.result + 1) (cap - 1) ≡ (known.new_head.result + 1) % cap =
+              bit_and_two_pow_sub_one known.args.log2_cap (known.new_head.result + 1) in
+          let hmod : ((known.args.head + length known.args.data.now) % cap + 1) % cap
+                     ≡ (known.args.head + length known.args.data.now + 1) % cap =
+              mod-add-mod (known.args.head + length known.args.data.now) cap 1 in
+          grind only (way.if-size-free_slots.is, way.new_tail.is, way.new_tail-is,
+                      known.free_slots.is, known.mask.is, known.len-cap.ensures.value,
+                      known.len-size.ensures.value, known.requires.cap_pow2,
+                      hnum, hnh, hnt_and, hmod, hclosed)
+      | inr way ↦
+          grind only (way.if-size-free_slots.is, way.new_tail-is,
+                      known.free_slots.is, known.mask.is, known.len-cap.ensures.value,
+                      known.len-size.ensures.value, known.requires.cap_pow2,
+                      hnum, hclosed)
+      ]
+
+-- Goal 3: `ring_buffer_queue_arr_opt` final buffer equals `rb_queue_buf` byte-for-byte.
+pub ring_buffer_queue_arr_opt-returns-clause-buf_eq {𝓁} : ring_buffer_queue_arr_opt-returns-clause-buf_eq-goal {𝓁}
+ring_buffer_queue_arr_opt-returns-clause-buf_eq known =
+    let cap : ℕ = 2 ^ known.args.log2_cap in
+    let hcap : 0 < cap = grind only (with_powers) in
+    let hh : known.args.head < cap = grind only (known.requires.head_lt, known.requires.cap_pow2) in
+    let hnh : known.new_head.result ≡ (known.args.head + length known.args.data.now) % cap =
+        ring_buffer_queue_arr_opt-returns-clause-head_eq known
+            ∙ rb_queue_head_closed known.args.head known.args.data.now cap hcap hh in
+    let hnh_lt : known.new_head.result < cap =
+        grind only (hnh, mod-lt (known.args.head + length known.args.data.now) hcap) in
+    let src = known.if-size-cap.value-field-0.now in
+    let write_idx = known.if-size-cap.value-field-1 in
+    let first = known.if-copy_size-tail_space.first in
+    let second = known.second.result in
+    let hfirst : first ≡ cond (ltb (length src) (cap - write_idx)) (length src) (cap - write_idx) =
+        elim known.if-copy_size-tail_space.branch
+          [ inl w ↦ grind only (w.if-copy_size-tail_space.is, w.first-is, known.len-copy_size.ensures.value,
+                                known.tail_space.is, known.len-cap.ensures.value, known.requires.cap_pow2)
+          | inr w ↦ grind only (w.if-copy_size-tail_space.is, w.first-is, known.len-copy_size.ensures.value,
+                                known.tail_space.is, known.len-cap.ensures.value, known.requires.cap_pow2)
+          ] in
+    let hsecond : second ≡ length src - first =
+        grind only (known.second.is, known.len-copy_size.ensures.value) in
+    let hhi : known.borrow-split_at_mut-2.new
+              ≡ take first src ++ drop first (drop write_idx known.args.buf.old) =
+        grind only (known.split_at_mut-dst_first.ensures.writes_back,
+                    known.split_at_mut-dst_first.ensures.rest,
+                    known.split_at_mut-buf_lo.ensures.rest,
+                    known.end-value-field-1, known.end-dst_first,
+                    known.copy_from_slice.ensures.value,
+                    known.split_at-src_first.ensures.front) in
+    let hbuf_new : known.args.buf.new
+                   ≡ (drop first src ++ drop second (take write_idx known.args.buf.old))
+                     ++ (take first src ++ drop first (drop write_idx known.args.buf.old)) =
+        elim known.if-second-gt0.branch
+          [ inl way ↦
+              grind only (known.end-buf, known.split_at_mut-buf_lo.ensures.writes_back,
+                          known.split_at_mut-buf_lo.ensures.front,
+                          way.end-buf_hi, way.end-buf_lo,
+                          way.split_at_mut-dst_second.ensures.writes_back,
+                          way.split_at_mut-dst_second.ensures.rest,
+                          way.end-value-field-1-2, way.end-dst_second,
+                          way.copy_from_slice-then-second-gt0.ensures.value,
+                          known.split_at-src_first.ensures.rest, hhi)
+          | inr way ↦
+              let hdrop0 : drop first src ≡ [] =
+                  grind only (lengths, way.if-second-gt0.is, hsecond) in
+              let hlo : drop second (take write_idx known.args.buf.old) ≡ take write_idx known.args.buf.old =
+                  grind only (elements, lengths, way.if-second-gt0.is) in
+              let hlo_eq : drop first src ++ drop second (take write_idx known.args.buf.old)
+                           ≡ take write_idx known.args.buf.old =
+                  grind only (hdrop0, hlo) in
+              grind only (known.end-buf, known.split_at_mut-buf_lo.ensures.writes_back,
+                          known.split_at_mut-buf_lo.ensures.front,
+                          way.end-buf_hi, way.end-buf_lo, hhi, hlo_eq)
+          ] in
+    elim known.if-size-cap.branch
+      [ inl way ↦
+          -- `size > cap`: `src = drop (size - cap) data`, `write_idx = new_head`.
+          let skip = known.len-size.result - cap in
+          let pref = take skip known.args.data.now in
+          let hsrc_eq : src ≡ drop skip known.args.data.now =
+              grind only (way.value-field-0-is, way.split_at-tail_src.ensures.rest,
+                          known.len-cap.ensures.value, known.requires.cap_pow2) in
+          let hsrc_len : length src ≡ cap =
+              grind only (lengths, hsrc_eq, way.if-size-cap.is, known.len-size.ensures.value,
+                          known.len-cap.ensures.value, known.requires.cap_pow2) in
+          let hw_eq : write_idx ≡ known.new_head.result = way.value-field-1-is in
+          let hw_lt : write_idx < cap = grind only (hw_eq, hnh_lt) in
+          let hsplit_data : known.args.data.now ≡ pref ++ src =
+              sym (take-append-drop skip known.args.data.now) ∙ ap (λ r. pref ++ r) (sym hsrc_eq) in
+          let buf_mid = rb_queue_buf known.args.buf.old known.args.head pref cap in
+          let hmid_len : length buf_mid ≡ cap =
+              rb_queue_buf_len known.args.buf.old known.args.head pref cap ∙ known.requires.cap_pow2 in
+          let hmid_head : rb_queue_head known.args.head pref cap ≡ write_idx =
+              let h1 = rb_queue_head_closed known.args.head pref cap hcap hh in
+              let hpref_len : length pref ≡ skip =
+                  grind only (lengths, way.if-size-cap.is, known.len-size.ensures.value,
+                              known.len-cap.ensures.value, known.requires.cap_pow2) in
+              let hge : cap ≤ known.args.head + length known.args.data.now =
+                  grind only (way.if-size-cap.is, known.len-size.ensures.value,
+                              known.len-cap.ensures.value, known.requires.cap_pow2) in
+              let hmod : (known.args.head + skip) % cap ≡ (known.args.head + length known.args.data.now) % cap =
+                  ap (λ x. x % cap) (omega only (way.if-size-cap.is, known.len-size.ensures.value,
+                                                 known.len-cap.ensures.value, known.requires.cap_pow2))
+                      ∙ sym (mod-eq-sub-mod hge) in
+              h1 ∙ ap (λ l. (known.args.head + l) % cap) hpref_len ∙ hmod ∙ sym hnh ∙ sym hw_eq in
+          let h2seg : known.args.buf.new ≡ rb_queue_buf known.args.buf.old write_idx src cap =
+              hbuf_new ∙ two_seg_write_eq_queue_buf known.args.buf.old src write_idx first second cap
+                  hcap known.requires.cap_pow2 hw_lt (omega only (hsrc_len)) hfirst hsecond in
+          let h_indep : rb_queue_buf known.args.buf.old write_idx src cap ≡ rb_queue_buf buf_mid write_idx src cap =
+              let hl1 : length (rb_queue_buf known.args.buf.old write_idx src cap) ≡ cap =
+                  rb_queue_buf_len known.args.buf.old write_idx src cap ∙ known.requires.cap_pow2 in
+              let hl2 : length (rb_queue_buf buf_mid write_idx src cap) ≡ cap =
+                  rb_queue_buf_len buf_mid write_idx src cap ∙ hmid_len in
+              ext_get_or 0 (rb_queue_buf known.args.buf.old write_idx src cap) (rb_queue_buf buf_mid write_idx src cap)
+                  (hl1 ∙ sym hl2) (λ j hj.
+                      let hj_cap : j < cap = grind only (hj, hl1) in
+                      let g1 = rb_queue_buf_get_le known.args.buf.old write_idx src cap j hcap known.requires.cap_pow2 hw_lt hj_cap (omega only (hsrc_len)) in
+                      let g2 = rb_queue_buf_get_le buf_mid write_idx src cap j hcap hmid_len hw_lt hj_cap (omega only (hsrc_len)) in
+                      let hd_lt : (j + cap - write_idx) % cap < cap = mod-lt (j + cap - write_idx) hcap in
+                      g1 ∙ grind only (hd_lt, hsrc_len) ∙ sym g2) in
+          let happ = rb_queue_buf_append known.args.buf.old known.args.head pref src cap in
+          h2seg ∙ h_indep ∙ ap (λ h. rb_queue_buf buf_mid h src cap) (sym hmid_head)
+              ∙ sym happ ∙ ap (λ d. rb_queue_buf known.args.buf.old known.args.head d cap) (sym hsplit_data)
+      | inr way ↦
+          -- `size ≤ cap`: `src = data`, `write_idx = head`.
+          let h2seg = two_seg_write_eq_queue_buf known.args.buf.old src write_idx first second cap
+              hcap known.requires.cap_pow2
+              (grind only (way.value-field-1-is, hh))
+              (grind only (way.value-field-0-is, way.if-size-cap.is, known.len-size.ensures.value,
+                           known.len-cap.ensures.value, known.requires.cap_pow2))
+              hfirst hsecond in
+          hbuf_new ∙ h2seg ∙ grind only (way.value-field-0-is, way.value-field-1-is)
+      ]
+
+-- Goal 4: `ring_buffer_dequeue_arr_opt` early return `count == 0`, `cnt_eq`.
+pub ring_buffer_dequeue_arr_opt-returns-then-count-eq0-clause-cnt_eq {𝓁} :
+    ring_buffer_dequeue_arr_opt-returns-then-count-eq0-clause-cnt_eq-goal {𝓁}
+ring_buffer_dequeue_arr_opt-returns-then-count-eq0-clause-cnt_eq known =
+    let ht : known.args.tail < 2 ^ known.args.log2_cap =
+        grind only (known.requires.tail_lt, known.requires.cap_pow2) in
+    let havail : known.avail.result ≡ fdl_slot known.args.head known.args.tail (2 ^ known.args.log2_cap) =
+        grind only (known.avail.is, known.mask.is, known.len-cap.ensures.value, known.requires.cap_pow2,
+                    fdl_slot_bit_and known.args.log2_cap known.args.head known.args.tail ht) in
+    elim known.if-len-avail.branch
+      [ inl way ↦ grind only (way.if-len-avail.is, way.count-is, known.if-count-eq0.is,
+                              known.len-len.ensures.value, havail)
+      | inr way ↦ grind only (way.if-len-avail.is, way.count-is, known.if-count-eq0.is,
+                              known.len-len.ensures.value, havail)
+      ]
+
+-- Goal 5: `ring_buffer_dequeue_arr_opt` early return `count == 0`, `tail_eq`.
+pub ring_buffer_dequeue_arr_opt-returns-then-count-eq0-clause-tail_eq {𝓁} :
+    ring_buffer_dequeue_arr_opt-returns-then-count-eq0-clause-tail_eq-goal {𝓁}
+ring_buffer_dequeue_arr_opt-returns-then-count-eq0-clause-tail_eq known =
+    let hcnt = ring_buffer_dequeue_arr_opt-returns-then-count-eq0-clause-cnt_eq known in
+    let ht : known.args.tail < 2 ^ known.args.log2_cap =
+        grind only (known.requires.tail_lt, known.requires.cap_pow2) in
+    let hmod : (known.args.tail + 0) % (2 ^ known.args.log2_cap) ≡ known.args.tail =
+        ap (λ x. x % (2 ^ known.args.log2_cap)) omega ∙ mod-eq_of_lt ht in
+    grind only (hcnt, hmod)
+
+-- Goal 6: `ring_buffer_dequeue_arr_opt` main return `cnt_eq`.
+pub ring_buffer_dequeue_arr_opt-returns-clause-cnt_eq {𝓁} :
+    ring_buffer_dequeue_arr_opt-returns-clause-cnt_eq-goal {𝓁}
+ring_buffer_dequeue_arr_opt-returns-clause-cnt_eq known =
+    let ht : known.args.tail < 2 ^ known.args.log2_cap =
+        grind only (known.requires.tail_lt, known.requires.cap_pow2) in
+    let havail : known.avail.result ≡ fdl_slot known.args.head known.args.tail (2 ^ known.args.log2_cap) =
+        grind only (known.avail.is, known.mask.is, known.len-cap.ensures.value, known.requires.cap_pow2,
+                    fdl_slot_bit_and known.args.log2_cap known.args.head known.args.tail ht) in
+    elim known.if-len-avail.branch
+      [ inl way ↦ grind only (way.if-len-avail.is, way.count-is, known.len-len.ensures.value, havail)
+      | inr way ↦ grind only (way.if-len-avail.is, way.count-is, known.len-len.ensures.value, havail)
+      ]
+
+-- Goal 7: `ring_buffer_dequeue_arr_opt` main return `tail_eq`.
+pub ring_buffer_dequeue_arr_opt-returns-clause-tail_eq {𝓁} :
+    ring_buffer_dequeue_arr_opt-returns-clause-tail_eq-goal {𝓁}
+ring_buffer_dequeue_arr_opt-returns-clause-tail_eq known =
+    let hcnt = ring_buffer_dequeue_arr_opt-returns-clause-cnt_eq known in
+    let hand = bit_and_two_pow_sub_one known.args.log2_cap (known.args.tail + known.if-len-avail.count) in
+    grind only (known.new_tail.is, known.mask.is, known.len-cap.ensures.value,
+                known.requires.cap_pow2, hand, hcnt)
+
+-- Goal 8: `ring_buffer_dequeue_arr_opt` main return `out_prefix`.
+pub ring_buffer_dequeue_arr_opt-returns-clause-out_prefix {𝓁} :
+    ring_buffer_dequeue_arr_opt-returns-clause-out_prefix-goal {𝓁}
+ring_buffer_dequeue_arr_opt-returns-clause-out_prefix known =
+    let cap : ℕ = 2 ^ known.args.log2_cap in
+    let hcap : 0 < cap = grind only (with_powers) in
+    let ht : known.args.tail < cap = grind only (known.requires.tail_lt, known.requires.cap_pow2) in
+    let count = known.if-len-avail.count in
+    let first = known.if-count-tail_space.first in
+    let second = known.second.result in
+    let hcnt_eq = ring_buffer_dequeue_arr_opt-returns-clause-cnt_eq known in
+    let hclt : count < cap =
+        grind only (hcnt_eq, fdl_slot_lt known.args.head known.args.tail cap hcap) in
+    let hfirst : first ≡ cond (ltb count (cap - known.args.tail)) count (cap - known.args.tail) =
+        elim known.if-count-tail_space.branch
+          [ inl w ↦ grind only (w.if-count-tail_space.is, w.first-is, known.tail_space.is,
+                                known.len-cap.ensures.value, known.requires.cap_pow2)
+          | inr w ↦ grind only (w.if-count-tail_space.is, w.first-is, known.tail_space.is,
+                                known.len-cap.ensures.value, known.requires.cap_pow2)
+          ] in
+    let hsecond : second ≡ count - first = known.second.is in
+    let hused_eq : known.split_at_mut-out_used.result.0.new
+                   ≡ take first (drop known.args.tail known.args.buf.now) ++ take second known.args.buf.now =
+        elim known.if-second-gt0.branch
+          [ inl way ↦
+              let hsec : take second (take known.args.tail known.args.buf.now) ≡ take second known.args.buf.now =
+                  ext_get_or 0 (take second (take known.args.tail known.args.buf.now)) (take second known.args.buf.now)
+                      (grind only (lengths, known.requires.cap_pow2, ht, hclt, hfirst, hsecond))
+                      (λ i hi. grind only (elements, lengths, known.requires.cap_pow2, ht, hclt, hfirst, hsecond, hi)) in
+              grind only (way.end-out_used, known.split_at_mut-dst_first.ensures.writes_back,
+                          way.end-dst_first, way.end-dst_second,
+                          known.copy_from_slice.ensures.value,
+                          known.split_at-src_first.ensures.front,
+                          known.split_at-buf_lo.ensures.rest,
+                          known.split_at-buf_lo.ensures.front,
+                          way.copy_from_slice-then-second-gt0.ensures.value,
+                          way.split_at-src_second.ensures.front, hsec)
+          | inr way ↦
+              let hrem_empty : known.split_at_mut-dst_first.result.1.old ≡ [] =
+                  grind only (lengths, known.split_at_mut-dst_first.ensures.rest,
+                              known.split_at_mut-out_used.ensures.front,
+                              way.if-second-gt0.is, hsecond, hcnt_eq) in
+              let htake0 : take second known.args.buf.now ≡ [] =
+                  grind only (lengths, way.if-second-gt0.is) in
+              grind only (way.end-out_used, known.split_at_mut-dst_first.ensures.writes_back,
+                          way.end-dst_first, way.end-dst_second,
+                          known.copy_from_slice.ensures.value,
+                          known.split_at-src_first.ensures.front,
+                          known.split_at-buf_lo.ensures.rest, hrem_empty, htake0)
+          ] in
+    let htake_out : take count known.args.out.new ≡ known.split_at_mut-out_used.result.0.new =
+        let hlen_used : length known.split_at_mut-out_used.result.0.new ≡ count =
+            grind only (lengths, known.split_at_mut-out_used.range-field-0-last_length,
+                        known.split_at_mut-out_used.ensures.front, hcnt_eq) in
+        ext_get_or 0 (take count known.args.out.new) known.split_at_mut-out_used.result.0.new
+            (grind only (lengths, known.end-out, known.split_at_mut-out_used.ensures.writes_back, hlen_used))
+            (λ i hi. grind only (elements, lengths, known.end-out,
+                                 known.split_at_mut-out_used.ensures.writes_back, hlen_used, hi)) in
+    htake_out ∙ hused_eq ∙ two_seg_read_eq_read_seq known.args.buf.now known.args.tail count first second cap
+        hcap known.requires.cap_pow2 ht hclt hfirst hsecond
+
+-- Goal 9: `ring_buffer_dequeue_arr_opt` main return `out_suffix`.
+pub ring_buffer_dequeue_arr_opt-returns-clause-out_suffix {𝓁} :
+    ring_buffer_dequeue_arr_opt-returns-clause-out_suffix-goal {𝓁}
+ring_buffer_dequeue_arr_opt-returns-clause-out_suffix known =
+    let count = known.if-len-avail.count in
+    let hcnt_eq = ring_buffer_dequeue_arr_opt-returns-clause-cnt_eq known in
+    let hlen_used : length known.split_at_mut-out_used.result.0.new ≡ count =
+        grind only (lengths, known.split_at_mut-out_used.range-field-0-last_length,
+                    known.split_at_mut-out_used.ensures.front, hcnt_eq) in
+    ext_get_or 0 (drop count known.args.out.new) (drop count known.args.out.old)
+        (grind only (lengths, known.end-out, known.split_at_mut-out_used.ensures.writes_back,
+                     known.end-value-field-1, known.split_at_mut-out_used.ensures.rest, hlen_used))
+        (λ i hi. grind only (elements, lengths, known.end-out, known.split_at_mut-out_used.ensures.writes_back,
+                             known.end-value-field-1, known.split_at_mut-out_used.ensures.rest, hlen_used, hi))

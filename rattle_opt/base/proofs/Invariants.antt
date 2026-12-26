@@ -1,0 +1,34 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.ringbuffer_base.crate.given use
+    ring_buffer_dequeue_arr_base-given, ring_buffer_queue_arr_base-given
+from Rattle.ringbuffer_base.specs use
+    rb_deq_count, rb_queue_buf, rb_queue_head, rb_queue_tail, rb_read_seq
+from RattleGenerated.Prelude use drop, length, take, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≡◌, ◌≤◌
+
+abbrev pub ring_buffer_queue_arr_base {𝓁} : ring_buffer_queue_arr_base-given {𝓁, _}
+ring_buffer_queue_arr_base = record {
+  loop-b = λ now.
+    (length now.buf.old ≡ 2 ^ now.log2_cap)
+    × (now.h < 2 ^ now.log2_cap)
+    × (now.t < 2 ^ now.log2_cap)
+    × (rb_queue_buf now.buf.old now.h now.b-iterator (2 ^ now.log2_cap)
+       ≡ rb_queue_buf now.args.buf.old now.args.head now.args.data.now (2 ^ now.log2_cap))
+    × (rb_queue_head now.h now.b-iterator (2 ^ now.log2_cap)
+       ≡ rb_queue_head now.args.head now.args.data.now (2 ^ now.log2_cap))
+    × (rb_queue_tail now.h now.t now.b-iterator (2 ^ now.log2_cap)
+       ≡ rb_queue_tail now.args.head now.args.tail now.args.data.now (2 ^ now.log2_cap));
+}
+
+abbrev pub ring_buffer_dequeue_arr_base {𝓁} : ring_buffer_dequeue_arr_base-given {𝓁, _}
+ring_buffer_dequeue_arr_base = record {
+  loop-cnt = λ now.
+    (now.cnt ≤ rb_deq_count now.head now.args.tail (length now.args.out.old) (2 ^ now.log2_cap))
+    × (length now.out.old ≡ length now.args.out.old)
+    × (now.t ≡ (now.args.tail + now.cnt) % (2 ^ now.log2_cap))
+    × (now.t < 2 ^ now.log2_cap)
+    × (take now.cnt now.out.old ≡ rb_read_seq now.buf.now now.args.tail now.cnt (2 ^ now.log2_cap))
+    × (drop now.cnt now.out.old ≡ drop now.cnt now.args.out.old);
+  loop-cnt-measure = λ now. now.len - now.cnt;
+}
