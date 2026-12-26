@@ -1,0 +1,1 @@
+Use contiguous memcpy segments in ring_buffer_queue_arr and ring_buffer_dequeue_arr
